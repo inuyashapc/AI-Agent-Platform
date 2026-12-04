@@ -88,3 +88,20 @@ test('Gemini: gọi tool, giữ nguyên thoughtSignature, rồi trả lời', as
   assert.equal(client.calls[0].config.systemInstruction, 'ngắn gọn');
   assert.equal(client.calls[0].config.tools[0].functionDeclarations[0].parametersJsonSchema.type, 'object');
 });
+
+test('Gemini treo không trả chunk nào thì báo lỗi sau idleMs, không chờ mãi', async () => {
+  // Gemini giả: chỉ dừng khi bị abort, giống request treo thật
+  const generateContentStream = ({ config }) =>
+    new Promise((_, reject) => config.abortSignal.addEventListener('abort', () => reject(new Error('aborted'))));
+  await assert.rejects(
+    runAgent({
+      clients: { gemini: { models: { generateContentStream } } },
+      agent: { model: 'gemini-3.8-flash', system_prompt: '', tools: [] },
+      messages: [{ role: 'user', parts: [{ text: 'hi' }] }],
+      send: () => {},
+      onStep: () => {},
+      idleMs: 50,
+    }),
+    /không phản hồi sau 0.05 giây/,
+  );
+});

@@ -4,7 +4,6 @@ import { TOOLS, runTool } from './tools.js';
 export const MODELS = [
   'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
-  'gemini-2.5-pro',
   'claude-opus-5-5',
   'claude-sonnet-5-5',
   'claude-haiku-5-5',
@@ -20,6 +19,7 @@ export const historyProvider = (messages) =>
   messages.length ? (messages[0].parts ? 'gemini' : 'claude') : null;
 
 const MAX_STEPS = 10; // chặn agent gọi tool vô hạn trong một lượt chat
+const GEMINI_IDLE_MS = 60_000; // Gemini đôi khi treo không trả gì: quá lâu không có chunk mới thì hủy
 
 // Vòng lặp agent: gọi model (stream) -> nếu model muốn dùng tool thì chạy tool, gửi kết quả
 // lại -> lặp tới khi model trả lời xong. `messages` chỉ được nối thêm, không sửa phần đã có
@@ -80,34 +80,52 @@ async function runClaude({ client, agent, messages, send, signal, onStep }) {
   return 'max_steps';
 }
 
-async function runGemini({ client, agent, messages, send, signal, onStep }) {
+async function runGemini({ client, agent, messages, send, signal, onStep, idleMs = GEMINI_IDLE_MS }) {
   const functionDeclarations = agent.tools.map((name) => {
     const { name: n, description, input_schema } = TOOLS[name].def;
     return { name: n, description, parametersJsonSchema: input_schema };
   });
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const stream = await client.models.generateContentStream({
-      model: agent.model,
-      contents: messages,
-      config: {
-        ...(agent.system_prompt && { systemInstruction: agent.system_prompt }),
-        ...(functionDeclarations.length && { tools: [{ functionDeclarations }] }),
-        abortSignal: signal,
-      },
-    });
+    // Hẹn giờ "im lặng": reset mỗi khi có chunk, nên câu trả lời dài vẫn stream bình thường.
+    const idle = new AbortController();
+    let timer;
+    const bump = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => idle.abort(), idleMs);
+    };
 
     // Giữ nguyên mọi part theo thứ tự (kể cả part rỗng mang thoughtSignature) để gửi lại đúng như nhận.
     const parts = [];
     let finishReason;
-    for await (const chunk of stream) {
-      const candidate = chunk.candidates?.[0];
-      if (!candidate) continue;
-      finishReason = candidate.finishReason ?? finishReason;
-      for (const part of candidate.content?.parts ?? []) {
-        parts.push(part);
-        if (part.text && !part.thought) send({ type: 'text', delta: part.text });
+    try {
+      bump();
+      const stream = await client.models.generateContentStream({
+        model: agent.model,
+        contents: messages,
+        config: {
+          ...(agent.system_prompt && { systemInstruction: agent.system_prompt }),
+          ...(functionDeclarations.length && { tools: [{ functionDeclarations }] }),
+          abortSignal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
+        },
+      });
+      for await (const chunk of stream) {
+        bump();
+        const candidate = chunk.candidates?.[0];
+        if (!candidate) continue;
+        finishReason = candidate.finishReason ?? finishReason;
+        for (const part of candidate.content?.parts ?? []) {
+          parts.push(part);
+          if (part.text && !part.thought) send({ type: 'text', delta: part.text });
+        }
       }
+    } catch (err) {
+      if (idle.signal.aborted && !signal?.aborted) {
+        throw new Error(`Gemini không phản hồi sau ${idleMs / 1000} giây, hãy thử lại hoặc chọn model khác`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
 
     const calls = parts.filter((p) => p.functionCall).map((p) => p.functionCall);

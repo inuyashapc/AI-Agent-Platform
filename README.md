@@ -13,4 +13,4 @@ npm test
 - Vòng lặp agent (stream, gọi tool) cho Gemini và Claude: `server/agent.js`. API + DB: `server/index.js`.
 - Thêm tool: thêm một mục vào `TOOLS` trong `server/tools.js` (`def` gửi cho Claude, `run` chạy trên server).
 - Dữ liệu (agent + lịch sử chat) nằm trong `agents.db`; đổi vị trí bằng biến `DB_PATH`, đổi cổng bằng `PORT`.
-- Model Gemini: chọn gợi ý hoặc gõ tên khác (`gemini-...`). Danh sách model: https://ai.google.dev/gemini-api/docs/models
+- Model: chọn trong dropdown (danh sách ở `MODELS`, [server/agent.js](server/agent.js)). Thêm model mới thì thêm vào mảng đó.

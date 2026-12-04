@@ -83,7 +83,7 @@ export default function App() {
           <form onSubmit={save}>
             <label>
               Tên
-              <input value={form.name} onChange={set('name')} required />
+              <input value={form.name} onChange={set('name')} placeholder="Tên agent, ví dụ: Trợ lý CSKH" required />
             </label>
             <label>
               System prompt
@@ -96,11 +96,12 @@ export default function App() {
             </label>
             <label>
               Model
-              <input list="models" value={form.model} onChange={set('model')} required />
-              <datalist id="models">
-                {options.models.map((m) => <option key={m} value={m} />)}
-              </datalist>
-              <small className="hint">Chọn gợi ý hoặc gõ tên model Gemini khác (gemini-…).</small>
+              <select value={form.model} onChange={set('model')} required>
+                {/* giữ model lạ (gõ tay từ trước) của agent cũ để không bị đổi ngầm khi sửa */}
+                {[...new Set([...options.models, form.model])].map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
+              </select>
             </label>
             <fieldset>
               <legend>Tools</legend>
@@ -127,7 +128,7 @@ export default function App() {
 
         {error && <p className="error" role="alert">{error}</p>}
 
-        {form.id && <Chat agent={form} key={form.id} />}
+        {form.id && <Chat agent={form} key={`chat-${form.id}`} />}
       </main>
     </div>
   );
